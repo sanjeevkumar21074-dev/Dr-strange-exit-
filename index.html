@@ -3,553 +3,305 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#100817">
-
-<title>Doctor Strange Portal Exit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doctor Strange - Hand Controlled Portal</title>
 
 <style>
-* {
-  box-sizing: border-box;
-}
-
+* { box-sizing: border-box; }
 body {
   margin: 0;
-  background: radial-gradient(circle, #29143e, #08040e);
+  background: #05030c;
   color: white;
   font-family: Arial, sans-serif;
   text-align: center;
-  min-height: 100vh;
 }
-
-header {
-  padding: 25px 12px 10px;
-}
-
-h1 {
-  color: #ffae42;
-  text-shadow: 0 0 20px #ff6900;
-  font-size: 27px;
-}
-
-.subtitle {
-  color: #c5a9d8;
-  font-size: 13px;
-}
-
-.stage {
+h2 { color: #ff9b32; }
+#stage {
   position: relative;
   width: 100%;
-  max-width: 650px;
-  margin: 15px auto;
-  aspect-ratio: 4 / 3;
+  max-width: 700px;
+  margin: auto;
   overflow: hidden;
-  background: #08030d;
-  border-radius: 15px;
-  box-shadow: 0 0 30px #ff720044;
+  background: #080511;
+  aspect-ratio: 4 / 3;
 }
-
-canvas {
+video, canvas {
+  position: absolute;
   width: 100%;
   height: 100%;
-  display: block;
+  inset: 0;
+  object-fit: cover;
 }
-
-.controls {
-  padding: 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  max-width: 400px;
-  margin: auto;
-}
-
+video { transform: scaleX(-1); }
+canvas { pointer-events: none; }
 button {
-  border: 1px solid #ffb347;
-  border-radius: 30px;
-  padding: 15px;
-  font-size: 15px;
-  font-weight: bold;
+  margin: 8px;
+  padding: 13px 18px;
+  border: 0;
+  border-radius: 25px;
+  background: #e87516;
   color: white;
-  background: linear-gradient(120deg,#59245f,#d65b08);
-  box-shadow: 0 0 15px #ff720055;
-  cursor: pointer;
+  font-weight: bold;
+  font-size: 15px;
 }
-
-button:active {
-  transform: scale(.97);
-}
-
-button:disabled {
-  opacity: .5;
-}
-
-.camera {
-  margin: 15px;
-}
-
-#status {
-  color: #ffbd70;
-  font-size: 13px;
-  padding: 12px;
-}
-
-footer {
-  color: #927e9e;
-  padding: 20px;
-  font-size: 11px;
-}
+#status { color: #ffc27c; padding: 12px; }
+#help { padding: 10px 20px 25px; line-height: 1.8; }
 </style>
 </head>
 
 <body>
+<h2>DOCTOR STRANGE PORTAL</h2>
+<p>Control the portal with your hand!</p>
 
-<header>
-  <h1>🌀 DOCTOR STRANGE</h1>
-  <div class="subtitle">
-    PORTAL EXIT EXPERIENCE
-  </div>
-</header>
-
-<div class="stage">
-  <canvas id="portal"></canvas>
+<div id="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
 </div>
 
-<div class="controls">
-
-  <button id="cameraBtn">
-    📷 Enable Camera
-  </button>
-
-  <button id="testBtn">
-    ✨ Test Portal
-  </button>
-
-  <button id="exitBtn">
-    🌀 Open Portal
-  </button>
-
+<div>
+  <button id="start">START HAND CONTROL</button>
+  <button id="test">TEST PORTAL</button>
 </div>
 
-<div id="status">
-  Portal system ready. Enter the Mirror Dimension.
+<div id="status">Press START HAND CONTROL and allow camera access.</div>
+
+<div id="help">
+  ✋ Open palm: Open portal<br>
+  🔄 Move hand in a circle: Spin portal<br>
+  ✊ Close fist: Begin exit animation<br>
+  Hold fist: Close portal
 </div>
 
-<footer>
-  A magical portal experience • Built with HTML5 Canvas
-</footer>
+<script type="module">
+import {
+  HandLandmarker,
+  FilesetResolver
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
-<script>
-(() => {
-
-const canvas = document.getElementById("portal");
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
-
-const cameraBtn = document.getElementById("cameraBtn");
-const testBtn = document.getElementById("testBtn");
-const exitBtn = document.getElementById("exitBtn");
 const status = document.getElementById("status");
 
-let video = document.createElement("video");
-video.autoplay = true;
-video.muted = true;
-video.playsInline = true;
-
-let cameraStream = null;
-let active = false;
-let startTime = 0;
-let mode = "test";
-let particles = [];
-let width = 0;
-let height = 0;
+let handTracker;
+let stream;
+let portal = 0;
+let spin = 0;
+let closing = false;
+let lastFist = 0;
+let lastGesture = "";
+let wristTrail = [];
+let lastVideoTime = -1;
 
 function resize() {
-  const rect = canvas.getBoundingClientRect();
-
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-  width = rect.width;
-  height = rect.height;
-
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-
-  ctx.setTransform(dpr,0,0,dpr,0,0);
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
 }
-
 window.addEventListener("resize", resize);
 resize();
 
-function random(min,max) {
-  return min + Math.random() * (max-min);
-}
-
-function makeParticles() {
-  particles = [];
-
-  for(let i=0;i<240;i++) {
-    particles.push({
-      angle: random(0,Math.PI*2),
-      radius: random(.7,1.5),
-      speed: random(.5,2.5),
-      size: random(1,3.5),
-      phase: random(0,10)
-    });
-  }
-}
-
-makeParticles();
-
-async function enableCamera() {
-
+async function startCamera() {
   try {
+    status.textContent = "Starting camera...";
 
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: "user"
-      },
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" },
       audio: false
     });
 
-    video.srcObject = cameraStream;
-
+    video.srcObject = stream;
     await video.play();
 
-    cameraBtn.textContent = "✓ Camera Enabled";
-    status.textContent = "Camera connected successfully.";
+    status.textContent = "Loading hand recognition...";
 
-  } catch(error) {
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    );
 
-    status.textContent =
-      "Camera unavailable. Please allow camera permission.";
+    handTracker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath:
+          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 1
+    });
 
-    console.error(error);
+    status.textContent = "Hand control active! Show your open palm.";
+    detectHands();
+
+  } catch (error) {
+    status.textContent = "Camera or hand tracking error: " + error.message;
   }
 }
 
-cameraBtn.addEventListener("click",enableCamera);
-
-function cosmic(cx,cy,radius,time) {
-
-  const gradient = ctx.createRadialGradient(
-    cx,cy,0,cx,cy,radius
-  );
-
-  gradient.addColorStop(0,"#402078");
-  gradient.addColorStop(.5,"#190e40");
-  gradient.addColorStop(1,"#03020b");
-
-  ctx.fillStyle = gradient;
-
-  ctx.beginPath();
-  ctx.arc(cx,cy,radius,0,Math.PI*2);
-  ctx.fill();
-
-  for(let i=0;i<14;i++) {
-
-    ctx.save();
-
-    ctx.translate(cx,cy);
-    ctx.rotate(time*.0003+i);
-
-    ctx.beginPath();
-
-    ctx.ellipse(
-      0,0,
-      radius*(.3+i*.04),
-      radius*(.2+i*.035),
-      0,0,Math.PI*2
-    );
-
-    ctx.strokeStyle = "rgba(155,90,255,.22)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.restore();
-  }
+function fingerExtended(points, tip, pip) {
+  return points[tip].y < points[pip].y;
 }
 
-function drawCamera(cx,cy,radius,progress) {
+function recognizeHand(points) {
+  const fingers = [
+    fingerExtended(points, 8, 6),
+    fingerExtended(points, 12, 10),
+    fingerExtended(points, 16, 14),
+    fingerExtended(points, 20, 18)
+  ];
 
-  if(!cameraStream || video.readyState < 2) return;
+  const extended = fingers.filter(Boolean).length;
 
-  const scale = Math.max(.001,1-progress*.98);
-
-  ctx.save();
-
-  ctx.translate(cx,cy);
-  ctx.rotate(progress*.7);
-  ctx.scale(scale,scale);
-  ctx.globalAlpha = 1-progress;
-
-  ctx.drawImage(
-    video,
-    -cx,-cy,
-    width,height
-  );
-
-  ctx.restore();
-  ctx.globalAlpha = 1;
+  if (extended >= 4) return "OPEN";
+  if (extended === 0) return "FIST";
+  return "OTHER";
 }
 
-function fireRing(cx,cy,radius,time) {
+function detectHands() {
+  if (!handTracker) return;
 
-  ctx.save();
+  if (video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
 
-  ctx.translate(cx,cy);
-
-  const glow = ctx.createRadialGradient(
-    0,0,radius*.65,
-    0,0,radius*1.2
-  );
-
-  glow.addColorStop(0,"rgba(255,90,0,0)");
-  glow.addColorStop(.7,"rgba(255,100,0,.3)");
-  glow.addColorStop(.9,"rgba(255,150,0,.8)");
-  glow.addColorStop(1,"rgba(255,40,0,0)");
-
-  ctx.fillStyle = glow;
-
-  ctx.beginPath();
-  ctx.arc(0,0,radius*1.2,0,Math.PI*2);
-  ctx.fill();
-
-  for(let ring=0;ring<5;ring++) {
-
-    ctx.save();
-
-    ctx.rotate(
-      time*.0015*(ring%2 ? -1 : 1)
+    const result = handTracker.detectForVideo(
+      video, performance.now()
     );
 
-    ctx.beginPath();
+    if (result.landmarks && result.landmarks.length) {
+      const points = result.landmarks[0];
+      const gesture = recognizeHand(points);
+      const wrist = points[0];
 
-    ctx.ellipse(
-      0,0,
-      radius*(.85+ring*.035),
-      radius*(.95+ring*.02),
-      0,0,Math.PI*2
-    );
+      wristTrail.push({
+        x: wrist.x,
+        y: wrist.y,
+        time: performance.now()
+      });
 
-    ctx.strokeStyle = [
-      "#ffb52b",
-      "#ff6900",
-      "#fff0a0",
-      "#e94c00",
-      "#ff8500"
-    ][ring];
+      wristTrail = wristTrail.filter(
+        p => performance.now() - p.time < 1800
+      );
 
-    ctx.lineWidth = 2+ring;
-    ctx.shadowColor = "#ff7700";
-    ctx.shadowBlur = 20;
+      if (gesture === "OPEN") {
+        portal = Math.min(1, portal + 0.08);
+        closing = false;
+        lastFist = 0;
+        status.textContent = "OPEN PALM DETECTED — PORTAL OPEN";
+      }
 
-    ctx.stroke();
-    ctx.restore();
-  }
+      if (gesture === "FIST") {
+        if (!lastFist) lastFist = performance.now();
 
-  // Flying magical fire fragments
+        if (performance.now() - lastFist > 900) {
+          closing = true;
+          status.textContent = "FIST DETECTED — PORTAL CLOSING";
+        }
+      } else {
+        lastFist = 0;
+      }
 
-  for(let i=0;i<150;i++) {
+      if (isCircularMotion(wristTrail)) {
+        spin += 0.18;
+        status.textContent = "CIRCULAR HAND MOVEMENT — PORTAL SPINNING";
+      }
 
-    const angle =
-      i*Math.PI*2/150+time*.002;
-
-    const r = radius*(.85+((i*37)%100)/800);
-
-    const x = Math.cos(angle)*r;
-    const y = Math.sin(angle)*r;
-
-    ctx.beginPath();
-    ctx.moveTo(x,y);
-
-    ctx.lineTo(
-      x+Math.cos(angle)*random(5,15),
-      y+Math.sin(angle)*random(5,15)
-    );
-
-    ctx.strokeStyle =
-      i%4===0 ? "#fff2a0" : "#ff7900";
-
-    ctx.lineWidth = random(1,4);
-    ctx.shadowColor = "#ff6500";
-    ctx.shadowBlur = 14;
-
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-function sparks(cx,cy,radius,time) {
-
-  particles.forEach(p => {
-
-    p.angle += .015*p.speed;
-
-    const r = radius*p.radius;
-
-    const x = cx+Math.cos(p.angle)*r;
-    const y = cy+Math.sin(p.angle)*r;
-
-    const flicker =
-      .5+.5*Math.sin(time*.012+p.phase);
-
-    ctx.beginPath();
-
-    ctx.arc(
-      x,y,
-      p.size*flicker,
-      0,Math.PI*2
-    );
-
-    ctx.fillStyle =
-      flicker>.7 ? "#fff3a0" : "#ff7900";
-
-    ctx.shadowColor = "#ff6500";
-    ctx.shadowBlur = 15;
-
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(x,y);
-
-    ctx.lineTo(
-      x-Math.cos(p.angle)*15,
-      y-Math.sin(p.angle)*15
-    );
-
-    ctx.strokeStyle = "rgba(255,150,20,.7)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-  });
-}
-
-function activate(type) {
-
-  if(active) return;
-
-  active = true;
-  mode = type;
-  startTime = performance.now();
-
-  status.textContent =
-    "🔥 Sling ring activated! Portal opening...";
-
-  testBtn.disabled = true;
-  exitBtn.disabled = true;
-}
-
-testBtn.addEventListener("click",() => {
-  activate("test");
-});
-
-exitBtn.addEventListener("click",() => {
-  activate("exit");
-});
-
-function render(now) {
-
-  ctx.clearRect(0,0,width,height);
-
-  const cx = width/2;
-  const cy = height/2;
-
-  if(!active) {
-
-    if(cameraStream && video.readyState>=2) {
-      ctx.drawImage(video,0,0,width,height);
+      lastGesture = gesture;
     } else {
+      lastGesture = "";
+      wristTrail = [];
+    }
+  }
 
-      const g = ctx.createRadialGradient(
-        cx,cy,10,cx,cy,width*.6
+  requestAnimationFrame(detectHands);
+}
+
+function isCircularMotion(path) {
+  if (path.length < 12) return false;
+
+  const first = path[0];
+  const last = path[path.length - 1];
+
+  const distance = Math.hypot(
+    last.x - first.x,
+    last.y - first.y
+  );
+
+  if (distance > 0.18) return false;
+
+  let total = 0;
+  for (let i = 1; i < path.length; i++) {
+    total += Math.hypot(
+      path[i].x - path[i - 1].x,
+      path[i].y - path[i - 1].y
+    );
+  }
+
+  return total > 0.65;
+}
+
+function drawPortal(time) {
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (closing) {
+    portal = Math.max(0, portal - 0.025);
+  }
+
+  if (portal > 0.01) {
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = Math.min(w, h) * 0.29 * portal;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(time * 0.001 + spin);
+
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(
+        0, 0,
+        radius * (1 + i * 0.12),
+        radius * (0.48 + i * 0.12),
+        i * 0.4,
+        0, Math.PI * 2
       );
 
-      g.addColorStop(0,"#34204e");
-      g.addColorStop(1,"#08030d");
-
-      ctx.fillStyle = g;
-      ctx.fillRect(0,0,width,height);
-
-      ctx.fillStyle = "#ffb347";
-      ctx.font = "bold 16px Arial";
-      ctx.textAlign = "center";
-
-      ctx.fillText(
-        "YOUR PORTAL AWAITS",
-        cx,cy
-      );
+      ctx.strokeStyle = i === 0 ? "#fff0a0" : "#ff7412";
+      ctx.lineWidth = 5 - i;
+      ctx.shadowBlur = 25;
+      ctx.shadowColor = "#ff6b00";
+      ctx.stroke();
     }
 
-    requestAnimationFrame(render);
-    return;
+    ctx.restore();
+
+    for (let i = 0; i < 35; i++) {
+      const angle = time * 0.002 + i * 0.18 + spin;
+      const r = radius * (0.85 + (i % 5) * 0.09);
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r * 0.55;
+
+      ctx.beginPath();
+      ctx.arc(x, y, 2 + (i % 3), 0, Math.PI * 2);
+      ctx.fillStyle = "#ffb13d";
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = "#ff6600";
+      ctx.fill();
+    }
   }
 
-  const progress = Math.min(
-    1,(now-startTime)/4000
-  );
-
-  const radius =
-    Math.min(width,height)*.32*
-    (.15+.85*Math.sin(progress*Math.PI));
-
-  ctx.fillStyle = "#08030d";
-  ctx.fillRect(0,0,width,height);
-
-  cosmic(cx,cy,radius,now);
-
-  ctx.save();
-
-  ctx.beginPath();
-  ctx.arc(cx,cy,radius*.92,0,Math.PI*2);
-  ctx.clip();
-
-  drawCamera(cx,cy,radius,progress);
-
-  ctx.restore();
-
-  fireRing(cx,cy,radius,now);
-  sparks(cx,cy,radius,now);
-
-  if(progress>.88) {
-
-    const alpha = (progress-.88)/.12;
-
-    ctx.fillStyle =
-      `rgba(255,225,155,${alpha})`;
-
-    ctx.beginPath();
-
-    ctx.arc(
-      cx,cy,
-      radius*alpha,
-      0,Math.PI*2
-    );
-
-    ctx.fill();
-  }
-
-  if(progress>=1) {
-
-    active = false;
-
-    testBtn.disabled = false;
-    exitBtn.disabled = false;
-
-    status.textContent =
-      mode==="test"
-      ? "✨ Portal test complete!"
-      : "🌀 Portal closed! Demo complete.";
-
-  }
-
-  requestAnimationFrame(render);
+  requestAnimationFrame(drawPortal);
 }
 
-requestAnimationFrame(render);
+document.getElementById("start").onclick = startCamera;
 
-})();
+document.getElementById("test").onclick = () => {
+  portal = 1;
+  closing = false;
+  status.textContent = "Test portal activated!";
+};
+
+requestAnimationFrame(drawPortal);
 </script>
-
 </body>
 </html>

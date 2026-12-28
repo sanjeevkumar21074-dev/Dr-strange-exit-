@@ -1,0 +1,26 @@
+
+{
+  "manifest_version": 3,
+  "name": "Doctor Strange Portal Exit",
+  "version": "2.0.0",
+  "description": "A magical portal effect for leaving Zoom meetings.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*.zoom.us/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.zoom.us/*"],
+      "js": ["portal.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_title": "Doctor Strange Portal"
+  }
+}

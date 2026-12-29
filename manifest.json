@@ -1,26 +1,36 @@
-
 {
   "manifest_version": 3,
   "name": "Doctor Strange Portal Exit",
-  "version": "2.0.0",
-  "description": "A magical portal effect for leaving Zoom meetings.",
-  "permissions": [
-    "activeTab",
-    "scripting"
-  ],
+  "version": "1.0.0",
+  "description": "Use hand gestures from the Portal demo to trigger a portal effect and leave a Zoom web meeting.",
+  "permissions": ["tabs"],
   "host_permissions": [
+    "https://sanjeevkumar21074-dev.github.io/*",
+    "https://zoom.us/*",
     "https://*.zoom.us/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://*.zoom.us/*"],
-      "js": ["portal.js"],
+      "matches": ["https://sanjeevkumar21074-dev.github.io/*"],
+      "js": ["controller.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://zoom.us/*", "https://*.zoom.us/*"],
+      "js": ["page-bridge.js"],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
+    },
+    {
+      "matches": ["https://zoom.us/*", "https://*.zoom.us/*"],
+      "js": ["zoom-content.js"],
+      "css": ["portal.css"],
+      "run_at": "document_start",
+      "all_frames": true
     }
-  ],
-  "action": {
-    "default_title": "Doctor Strange Portal"
-  }
+  ]
 }
